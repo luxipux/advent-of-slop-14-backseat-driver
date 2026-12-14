@@ -16,11 +16,18 @@ Chrome or Edge.
 
 ## How to play
 
-You never steer. You whine.
+You never steer. You whine. Pick a difficulty first (it's remembered, or link straight to one with `?level=easy`,
+`?level=normal` or `?level=hard`):
+
+| Level  | The Hendersons…                       | Their pace | Fuse before a U-turn |
+| ------ | ------------------------------------- | ---------- | -------------------- |
+| Easy   | stopped for gingerbread               | 25.8 m/s   | 2.6 s                |
+| Normal | mean business                         | 26.5 m/s   | 2 s                  |
+| Hard   | Uncle Henderson used to drive rally   | 29.8 m/s   | 1.6 s                |
 
 - **Dad's rage is his speed.** Below 40 he dawdles; in the green zone (40–85) he gets faster the angrier he is.
   Rage drains on its own (3 points a second), so keep at it.
-- **Past 85 the meter flashes red** and Dad fumes: you have about 2 seconds (less the closer he is to 100) to say
+- **Past 85 the meter flashes red** and Dad fumes: you have about 2 seconds on Normal (less the closer he is to 100) to say
   **"Sorry, Dad"** (−20), or he snaps, U-turns (about 3 s lost) and calms back down to 30.
 - **Vary your whines.** Saying the same line again within 5 s works half as well each time ("You said that
   already"); "They're beating us!" takes 8 s to wear off. Each line has a 1.5 s cooldown. Chips marked **×½**
@@ -28,7 +35,7 @@ You never steer. You whine.
 - **Forks** come every 10–12 s. When the sign shows up, shout **"Left!"** or **"Right!"** (the last call counts).
   The shortcut is 1.5 s faster but bumpy (−25% tree). Say nothing and Dad dithers ("Nobody told me…"): −2 s.
 - **The tree** wobbles with speed and turns, and loses stability on U-turns, shortcuts and when Dad's rage stays
-  above 75. At zero it flies off into a snowbank. It only changes the family photo at the end, not the result.
+  above 80. At zero it flies off into a snowbank. It only changes the family photo at the end, not the result.
 - **"Is Santa real?"** makes Dad go quiet for 2 seconds. Results may vary.
 
 | Say (or tap / press)        | Also heard as                        | Key |
@@ -52,21 +59,25 @@ script plays it with bots that play at human speed: a spoken line every 2–3 s 
 choices that repeat themselves, a late "Sorry, Dad", missed forks.
 
 ```sh
-pnpm sim                            # 200 runs per strategy; `pnpm sim 1000` for more
+pnpm sim                            # 200 runs per strategy and level; `pnpm sim 1000` for more
+pnpm sim 500 hard                   # one level only
 TUNE='{"rageDecay":4}' pnpm sim     # try other numbers without editing the code
+LEVELS='{"hard":{"rivalSpeed":29}}' pnpm sim
 ```
 
-| Strategy (500 runs each)                                | Win  | Time in green | U-turns |
-| ------------------------------------------------------- | ---- | ------------- | ------- |
-| First-timer by voice (a line every 2–3 s)               | 29%  | 80%           | 1.9     |
-| First-timer on chips (a tap every 1–2 s)                | 46%  | 83%           | 2.2     |
-| Got the hang of it (varied, sorry near the top)         | 100% | 98%           | 0.3     |
-| Over-eager, never says sorry                            | 0%   | 77%           | 4.9     |
-| "They're beating us!" every 8 s + "Sorry, Dad"           | 0%   | 95%           | 0       |
-| Spam one chip                                           | 0%   | 4–13%         | 0       |
-| Do nothing                                              | 0%   | 0%            | 0       |
+Win rates, 500 runs each:
 
-First-timers finish within 1.5 s of the cousins at some point in the second half of ~80–90% of races.
+| Strategy                                         | Easy | Normal | Hard |
+| ------------------------------------------------ | ---- | ------ | ---- |
+| First-timer by voice (a line every 2–3 s)        | 70%  | 29%    | 0%   |
+| First-timer on chips (a tap every 1–2 s)         | 76%  | 46%    | 4%   |
+| Got the hang of it (varied, sorry near the top)  | 100% | 100%   | 61%  |
+| Over-eager, never says sorry                     | 0%   | 0%     | 0%   |
+| "They're beating us!" every 8 s + "Sorry, Dad"   | 0%   | 0%     | 0%   |
+| Spam one chip / do nothing                       | 0%   | 0%     | 0%   |
+
+First-timers spend about 80% of the race in the green zone. On Normal they come within 1.5 s of the cousins in
+the second half of ~80–90% of races; on Hard, so do practised players in ~70%.
 
 `?preview=race` and `?preview=end` render fixed 1200×630 frames (add `&download` to save a PNG).
 

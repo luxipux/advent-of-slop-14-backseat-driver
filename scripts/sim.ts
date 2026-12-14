@@ -1,6 +1,7 @@
 // Headless tuning: plays the pure game logic with bot players and prints how each one fares.
 //   pnpm sim            (200 runs per strategy)
 //   pnpm sim 1000       (more runs)
+//   pnpm sim 200 hard   (one difficulty only)
 //   TUNE='{"rageDecay":4}' pnpm sim   (try other numbers without editing logic.ts)
 //
 // The "first-timer" bots play at human speed: a spoken line every 2-3 s (speaking plus recognition lag), a tap
@@ -9,10 +10,14 @@
 // U-turn, first-timers win roughly 1 in 3, spamming one chip < 10%, doing nothing ~0%.
 
 import type { Cmd } from '../src/commands.ts';
-import { createGame, openFork, rand, repeatResetFor, say, step, TUNING } from '../src/logic.ts';
-import type { GameState } from '../src/logic.ts';
+import { createGame, LEVELS, openFork, rand, repeatResetFor, say, step, TUNING } from '../src/logic.ts';
+import type { Difficulty, GameState } from '../src/logic.ts';
 
 if (process.env.TUNE) Object.assign(TUNING, JSON.parse(process.env.TUNE));
+// e.g. LEVELS='{"hard":{"rivalSpeed":28}}' to try another pace for one level.
+if (process.env.LEVELS) {
+  for (const [k, v] of Object.entries(JSON.parse(process.env.LEVELS) as Record<Difficulty, object>)) Object.assign(LEVELS[k], v);
+}
 
 type Bot = (s: GameState, mind: Mind) => void;
 interface Mind {
@@ -100,8 +105,8 @@ const skilled: Bot = (s, m) => {
   if (choice !== undefined) say(s, choice, 'bot');
 };
 
-const play = (bot: Bot, seed: number) => {
-  const s = createGame(seed);
+const play = (bot: Bot, seed: number, level: Difficulty) => {
+  const s = createGame(seed, level);
   const m: Mind = { redReact: Infinity, rng: (seed * 7919 + 17) >>> 0, next: 0, forkSeen: -1, forkReact: 0 };
   let green = 0;
   let racing = 0;
@@ -114,7 +119,7 @@ const play = (bot: Bot, seed: number) => {
     if (s.playerFinish === null && s.t > 5) {
       racing++;
       if (s.rage >= TUNING.sweetLo && s.uturnT <= 0) green++;
-      if (s.p > TUNING.trackLength * 0.5) closest = Math.min(closest, Math.abs(s.p - s.rivalP) / TUNING.rivalSpeed);
+      if (s.p > TUNING.trackLength * 0.5) closest = Math.min(closest, Math.abs(s.p - s.rivalP) / s.rivalBase);
     }
   }
   if (s.result === null) throw new Error('race never finished');
@@ -137,29 +142,35 @@ const strategies: [string, Bot][] = [
 ];
 
 const pct = (n: number, of = runs): string => `${((100 * n) / of).toFixed(0)}%`.padStart(4);
-console.log(`${runs} runs each · track ${TUNING.trackLength} m · cousins ${TUNING.rivalSpeed} m/s · decay ${TUNING.rageDecay}/s`);
-console.log('green = share of the race spent in the green zone; close = within 1.5 s of the cousins in the second half\n');
-console.log(`${'strategy'.padEnd(30)}  win  green  U-turns  close  |gap|<3s  avg gap  tree lost`);
-for (const [name, bot] of strategies) {
-  let wins = 0;
-  let gap = 0;
-  let uturns = 0;
-  let lost = 0;
-  let green = 0;
-  let near = 0;
-  let close = 0;
-  for (let i = 0; i < runs; i++) {
-    const r = play(bot, 1000 + i);
-    if (r.won) wins++;
-    gap += r.gap;
-    uturns += r.uturns;
-    green += r.green;
-    if (Math.abs(r.gap) < 3) near++;
-    if (r.closest < 1.5) close++;
-    if (r.tree === 'lost') lost++;
+const only = process.argv[3] as Difficulty | undefined;
+console.log(`${runs} runs each · track ${TUNING.trackLength} m · rage decay ${TUNING.rageDecay}/s`);
+console.log('green = share of the race spent in the green zone; close = within 1.5 s of the cousins in the second half');
+for (const level of ['easy', 'normal', 'hard'] as Difficulty[]) {
+  if (only !== undefined && only !== level) continue;
+  const L = LEVELS[level];
+  console.log(`\n${L.name.toUpperCase()}: cousins ${L.rivalSpeed} m/s, fuse ${L.fuse} s`);
+  console.log(`${'strategy'.padEnd(30)}  win  green  U-turns  close  |gap|<3s  avg gap  tree lost`);
+  for (const [name, bot] of strategies) {
+    let wins = 0;
+    let gap = 0;
+    let uturns = 0;
+    let lost = 0;
+    let green = 0;
+    let near = 0;
+    let close = 0;
+    for (let i = 0; i < runs; i++) {
+      const r = play(bot, 1000 + i, level);
+      if (r.won) wins++;
+      gap += r.gap;
+      uturns += r.uturns;
+      green += r.green;
+      if (Math.abs(r.gap) < 3) near++;
+      if (r.closest < 1.5) close++;
+      if (r.tree === 'lost') lost++;
+    }
+    console.log(
+      `${name.padEnd(30)} ${pct(wins)}  ${pct(green)}   ${(uturns / runs).toFixed(2).padStart(5)}   ${pct(close)}    ${pct(near)}  ` +
+        `${(gap / runs).toFixed(1).padStart(7)}     ${pct(lost)}`,
+    );
   }
-  console.log(
-    `${name.padEnd(30)} ${pct(wins)}  ${pct(green)}   ${(uturns / runs).toFixed(2).padStart(5)}   ${pct(close)}    ${pct(near)}  ` +
-      `${(gap / runs).toFixed(1).padStart(7)}     ${pct(lost)}`,
-  );
 }

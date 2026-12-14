@@ -4,8 +4,8 @@
 import './style.css';
 import { COMMANDS, COMMAND_BY_CMD } from './commands.ts';
 import type { Cmd } from './commands.ts';
-import { createGame, openFork, repeatResetFor, say as logicSay, step, TUNING } from './logic.ts';
-import type { GameEvent, GameState, Result } from './logic.ts';
+import { createGame, LEVELS, openFork, repeatResetFor, say as logicSay, step, TUNING } from './logic.ts';
+import type { Difficulty, GameEvent, GameState, Result } from './logic.ts';
 import { playerHeading, renderEnding, renderGame, Visuals } from './render.ts';
 import type { Layout } from './render.ts';
 import { Sound } from './audio.ts';
@@ -28,8 +28,11 @@ app.innerHTML = `
   <button id="mute" type="button" aria-label="Mute">\u{1F50A}</button>
   <div id="chips" hidden></div>
   <div id="end" hidden>
-    <button id="again" type="button">Again</button>
-    <button id="share" type="button">Share</button>
+    <div class="levels" role="radiogroup" aria-label="Difficulty">${(["easy", "normal", "hard"] as Difficulty[]).map((l) => `<button type="button" role="radio" data-level="${l}">${LEVELS[l].name}</button>`).join("")}</div>
+    <div class="buttons">
+      <button id="again" type="button">Again</button>
+      <button id="share" type="button">Share</button>
+    </div>
   </div>
   <section id="start" class="overlay">
     <div class="card">
@@ -46,6 +49,8 @@ app.innerHTML = `
         <li>↔️ At forks shout <b>“Left!”</b> or <b>“Right!”</b>. The shortcut is faster but bumpy for the tree.</li>
         <li>\u{1F3E0} First family at Grandma’s gets the first present.</li>
       </ul>
+      <div class="levels" role="radiogroup" aria-label="Difficulty">${(["easy", "normal", "hard"] as Difficulty[]).map((l) => `<button type="button" role="radio" data-level="${l}">${LEVELS[l].name}</button>`).join("")}</div>
+      <p class="level-blurb"></p>
       <button id="go" class="go" type="button">Get in the car</button>
       <p class="note">${
         voiceOk
@@ -226,7 +231,7 @@ const resize = (): void => {
   canvas.height = Math.round(H * dpr);
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   const chipsH = chipsEl.hidden ? 0 : chipsEl.offsetHeight;
-  const bottom = H - (chipsH > 0 ? chipsH + 4 : endEl.hidden ? 8 : 74);
+  const bottom = H - (chipsH > 0 ? chipsH + 4 : endEl.hidden ? 8 : 118);
   lay = { W, H, top: 36, bottom };
   voiceEl.style.bottom = `${H - bottom + 26}px`;
   muteEl.style.bottom = `${H - bottom + 26}px`;
@@ -290,7 +295,7 @@ function begin(): void {
   sound.jingle();
   if (voiceOk) startVoice();
   else setVoice('unsupported');
-  state = createGame((Math.random() * 2 ** 32) >>> 0);
+  state = createGame((Math.random() * 2 ** 32) >>> 0, level);
   vis = new Visuals((Math.random() * 2 ** 32) >>> 0);
   running = true;
   endAge = -1;
@@ -302,6 +307,42 @@ function begin(): void {
   flushEvents();
   log('new race');
 }
+
+// Difficulty: chosen on the start screen or after a race, remembered in this browser, or set with ?level=hard.
+const LEVEL_KEY = 'are-we-there-yet:level';
+const isLevel = (v: string | null): v is Difficulty => v === 'easy' || v === 'normal' || v === 'hard';
+let level: Difficulty = (() => {
+  const fromUrl = params.get('level');
+  if (isLevel(fromUrl)) return fromUrl;
+  try {
+    const saved = localStorage.getItem(LEVEL_KEY);
+    if (isLevel(saved)) return saved;
+  } catch {
+    /* storage blocked: fine */
+  }
+  return 'normal';
+})();
+const showLevel = (): void => {
+  for (const b of app.querySelectorAll<HTMLButtonElement>('.levels button')) {
+    const on = b.dataset.level === level;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  }
+  $<HTMLElement>('.level-blurb').textContent = LEVELS[level].blurb;
+};
+for (const b of app.querySelectorAll<HTMLButtonElement>('.levels button')) {
+  b.addEventListener('click', () => {
+    if (!isLevel(b.dataset.level ?? null)) return;
+    level = b.dataset.level as Difficulty;
+    try {
+      localStorage.setItem(LEVEL_KEY, level);
+    } catch {
+      /* storage blocked: fine */
+    }
+    showLevel();
+  });
+}
+showLevel();
 
 $<HTMLButtonElement>('#go').addEventListener('click', begin);
 $<HTMLButtonElement>('#again').addEventListener('click', begin);
@@ -352,7 +393,7 @@ const renderPreview = (): void => {
   vis = new Visuals(5);
   vis.treeAngle = 0.3;
   if (preview === 'end') {
-    const result: Result = { won: false, gap: -1.4, playerTime: 71.2, rivalTime: 69.8, late: false, uturns: 2, bestWhine: 'pee', tree: 'lost', finalRage: 78 };
+    const result: Result = { won: false, gap: -1.4, playerTime: 71.2, rivalTime: 69.8, late: false, uturns: 2, bestWhine: 'pee', tree: 'lost', finalRage: 78, difficulty: 'normal' };
     state.done = true;
     state.result = result;
     state.treeLost = { p: state.p - 200, t: 0, side: 1 };

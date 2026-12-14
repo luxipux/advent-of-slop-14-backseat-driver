@@ -5,6 +5,18 @@
 import type { Cmd } from './commands.ts';
 import { labelFor } from './commands.ts';
 
+export type Difficulty = 'easy' | 'normal' | 'hard';
+
+/**
+ * Difficulty sets how fast the cousins drive and how long Dad fumes above the sweet zone before he snaps (half
+ * that at 100). Everything else is the same game. Tuned with `pnpm sim`.
+ */
+export const LEVELS: Record<Difficulty, { name: string; blurb: string; rivalSpeed: number; fuse: number }> = {
+  easy: { name: 'Easy', blurb: 'The Hendersons stopped for gingerbread', rivalSpeed: 25.8, fuse: 2.6 },
+  normal: { name: 'Normal', blurb: 'The Hendersons mean business', rivalSpeed: 26.5, fuse: 2 },
+  hard: { name: 'Hard', blurb: 'Uncle Henderson used to drive rally', rivalSpeed: 29.8, fuse: 1.6 },
+};
+
 export const TUNING = {
   dt: 1 / 60,
   rageStart: 35,
@@ -15,8 +27,6 @@ export const TUNING = {
   sweetHi: 85,
   uturnReset: 30,
   uturnTime: 3,
-  /** Seconds Dad fumes above the sweet zone before he snaps (half that at 100); a "Sorry, Dad" in time saves it. */
-  fuse: 2,
   /** Rage added by each line: [min, max]. Negative calms Dad down. */
   gain: {
     thereyet: [13, 17],
@@ -37,7 +47,6 @@ export const TUNING = {
   speedSlow: [10, 19] as [number, number],
   speedSweet: [22, 35] as [number, number],
   accel: 1.4,
-  rivalSpeed: 26.5,
   /** Per-run pace of the cousins (±3%) plus a slow drift (±2%): ±5% in all, never rubber-banded. */
   rivalRunVar: 0.03,
   rivalDriftVar: 0.02,
@@ -100,10 +109,16 @@ export interface Result {
   bestWhine: Cmd | null;
   tree: TreeState;
   finalRage: number;
+  difficulty: Difficulty;
 }
 
 export interface GameState {
   rng: number;
+  difficulty: Difficulty;
+  /** The cousins' base pace, m/s. */
+  rivalBase: number;
+  /** Seconds above the sweet zone before Dad snaps. */
+  fuse: number;
   t: number;
   done: boolean;
   p: number;
@@ -153,9 +168,12 @@ export const rand = (s: { rng: number }): number => {
 const between = (s: { rng: number }, lo: number, hi: number): number => lo + (hi - lo) * rand(s);
 const pick = <T>(s: { rng: number }, list: readonly T[]): T => list[Math.floor(rand(s) * list.length)] as T;
 
-export const createGame = (seed: number): GameState => {
+export const createGame = (seed: number, difficulty: Difficulty = 'normal'): GameState => {
   const s: GameState = {
     rng: seed >>> 0,
+    difficulty,
+    rivalBase: LEVELS[difficulty].rivalSpeed,
+    fuse: LEVELS[difficulty].fuse,
     t: 0,
     done: false,
     p: 0,
@@ -165,7 +183,7 @@ export const createGame = (seed: number): GameState => {
     treeLost: null,
     bumpLeft: 0,
     rivalP: TUNING.rivalStart,
-    rivalV: TUNING.rivalSpeed,
+    rivalV: LEVELS[difficulty].rivalSpeed,
     rivalRun: 1,
     rivalDrift: 0,
     rivalDriftTarget: 0,
@@ -209,7 +227,7 @@ export const speedFor = (rage: number): number => {
   return speedSweet[0] + (speedSweet[1] - speedSweet[0]) * u;
 };
 
-export const rivalSpeedNow = (s: GameState): number => TUNING.rivalSpeed * (s.rivalRun + s.rivalDrift);
+export const rivalSpeedNow = (s: GameState): number => s.rivalBase * (s.rivalRun + s.rivalDrift);
 
 /** The fork whose call window is open (its sign is up and it isn't reached yet), or null. */
 export const openFork = (s: GameState): Fork | null => {
@@ -220,7 +238,7 @@ export const openFork = (s: GameState): Fork | null => {
 };
 
 /** Gap to the cousins in seconds, "+" when you are ahead. */
-export const gapSeconds = (s: GameState): number => (s.p - s.rivalP) / TUNING.rivalSpeed;
+export const gapSeconds = (s: GameState): number => (s.p - s.rivalP) / s.rivalBase;
 
 export const treeState = (tree: number, lost: boolean): TreeState => (lost ? 'lost' : tree >= 55 ? 'intact' : 'crooked');
 
@@ -363,7 +381,7 @@ export const step = (s: GameState): void => {
   // The fuse: too long above the sweet zone and Dad snaps.
   if (s.uturnT <= 0 && s.rage > TUNING.sweetHi) {
     s.fuseT += dt * (1 + (s.rage - TUNING.sweetHi) / (100 - TUNING.sweetHi)); // burns twice as fast at 100
-    if (s.fuseT >= TUNING.fuse) startUturn(s);
+    if (s.fuseT >= s.fuse) startUturn(s);
   } else s.fuseT = 0;
 
   if (s.rage > TUNING.treeDrainAbove && s.uturnT <= 0) hurtTree(s, TUNING.treeDrainRate * dt);
@@ -457,6 +475,7 @@ const finish = (s: GameState): void => {
     bestWhine,
     tree: treeState(s.tree, s.treeLost !== null),
     finalRage: s.rage,
+    difficulty: s.difficulty,
   };
   s.events.push({ type: 'finish' });
 };

@@ -3,7 +3,7 @@
 
 import { COMMAND_BY_CMD } from './commands.ts';
 import type { Cmd } from './commands.ts';
-import { gapSeconds, openFork, TUNING } from './logic.ts';
+import { gapSeconds, LEVELS, openFork, TUNING } from './logic.ts';
 import type { Fork, GameEvent, GameState, Mood, Result, Side, TreeState } from './logic.ts';
 
 const clamp = (x: number, a: number, b: number): number => Math.max(a, Math.min(b, x));
@@ -920,7 +920,7 @@ const drawMirror = (ctx: CanvasRenderingContext2D, lay: Layout, s: GameState, vi
   label(ctx, `${Math.round(s.v * 3.6)} km/h · ${zone}`, bx + mw, by + bh + 5, rageColor(s.rage));
   if (red) {
     // The fuse: a shrinking bar and a flashing hint, so there's time to say sorry.
-    const left = clamp(1 - s.fuseT / TUNING.fuse, 0, 1);
+    const left = clamp(1 - s.fuseT / s.fuse, 0, 1);
     const flash = Math.sin(now * 18) > 0;
     ctx.strokeStyle = flash ? '#ff3b30' : '#ffd23f';
     ctx.lineWidth = 3;
@@ -956,7 +956,7 @@ const drawHud = (ctx: CanvasRenderingContext2D, lay: Layout, s: GameState, vis: 
   ctx.textAlign = 'left';
   ctx.textBaseline = 'top';
   ctx.font = `800 ${small ? 10 : 12}px ${FONT}`;
-  label(ctx, small ? 'COUSINS' : 'VS THE HENDERSONS', 12, lay.top + 6, '#cfe0ff');
+  label(ctx, `${small ? 'COUSINS' : 'VS THE HENDERSONS'} · ${LEVELS[s.difficulty].name.toUpperCase()}`, 12, lay.top + 6, '#cfe0ff');
   ctx.font = `900 ${Math.round(clamp(colW / 4.2, 18, 34))}px ${FONT}`;
   ctx.fillStyle = ahead ? '#4cff8a' : '#ff5a52';
   ctx.strokeStyle = 'rgba(0,0,0,0.55)';
@@ -1242,7 +1242,7 @@ export const endingLines = (r: Result): { title: string; stats: string[]; stamp:
   return {
     title: r.won ? `1st at Grandma’s! (+${gap} s)` : r.late ? 'Dinner started without you' : `2nd at Grandma’s (−${gap} s)`,
     stats: [
-      `${ord} at Grandma’s · Dad turned around ${r.uturns}×`,
+      `${ord} at Grandma’s · ${LEVELS[r.difficulty].name} · Dad turned around ${r.uturns}×`,
       `Most effective whine: ${best}`,
       `Tree: ${TREE_TEXT[r.tree]}`,
     ],
