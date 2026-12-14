@@ -7,14 +7,16 @@ import { labelFor } from './commands.ts';
 
 export const TUNING = {
   dt: 1 / 60,
-  rageStart: 20,
+  rageStart: 35,
   /** Rage points lost per second. */
-  rageDecay: 6,
+  rageDecay: 3,
   sweetLo: 40,
   /** Above this Dad turns the car around. */
   sweetHi: 85,
   uturnReset: 30,
   uturnTime: 3,
+  /** Seconds Dad fumes above the sweet zone before he snaps (half that at 100); a "Sorry, Dad" in time saves it. */
+  fuse: 2,
   /** Rage added by each line: [min, max]. Negative calms Dad down. */
   gain: {
     thereyet: [13, 17],
@@ -28,12 +30,14 @@ export const TUNING = {
   } satisfies Record<Cmd, [number, number]>,
   cooldown: 1.5,
   /** A phrase's repeat count resets after this many seconds without saying it. */
-  repeatReset: 8,
+  repeatReset: 5,
+  /** "They're beating us!" is the big one: it takes longer to wear off. */
+  repeatResetBig: 8,
   /** Speed (m/s) at rage 0 and just below 40, then at 40 and at 85: slow below the sweet zone, fastest at its top. */
   speedSlow: [10, 19] as [number, number],
   speedSweet: [22, 35] as [number, number],
   accel: 1.4,
-  rivalSpeed: 28.8,
+  rivalSpeed: 26.5,
   /** Per-run pace of the cousins (±3%) plus a slow drift (±2%): ±5% in all, never rubber-banded. */
   rivalRunVar: 0.03,
   rivalDriftVar: 0.02,
@@ -49,8 +53,8 @@ export const TUNING = {
   shortcutTree: 25,
   longCost: 2,
   treeUturn: 20,
-  treeDrainAbove: 75,
-  treeDrainRate: 2,
+  treeDrainAbove: 80,
+  treeDrainRate: 1.5,
   /** Once the cousins are at Grandma's you get this many seconds before dinner starts without you. */
   lateCutoff: 12,
 };
@@ -117,6 +121,8 @@ export interface GameState {
   playerFinish: number | null;
   rivalFinish: number | null;
   uturnT: number;
+  /** Seconds spent above the sweet zone so far. */
+  fuseT: number;
   uturns: number;
   freezeT: number;
   credit: number;
@@ -167,6 +173,7 @@ export const createGame = (seed: number): GameState => {
     playerFinish: null,
     rivalFinish: null,
     uturnT: 0,
+    fuseT: 0,
     uturns: 0,
     freezeT: 0,
     credit: 0,
@@ -190,6 +197,9 @@ export const createGame = (seed: number): GameState => {
   s.events.push({ type: 'dad', text: 'Nobody talk to me.', mood: 'grumpy' });
   return s;
 };
+
+/** Seconds without saying a line before it works at full strength again. */
+export const repeatResetFor = (cmd: Cmd): number => (cmd === 'beating' ? TUNING.repeatResetBig : TUNING.repeatReset);
 
 /** Target speed for a rage level: slow below the sweet zone, then rising all the way to just below the U-turn. */
 export const speedFor = (rage: number): number => {
@@ -225,6 +235,7 @@ const LINES = {
   repeat: ['You said that already.', 'Heard you the first time.', 'Broken record back there?'],
   uturnDeaf: ['I’m not listening.', 'La la la la.'],
   afterUturn: ['…okay. Okay. We’re going.', 'Is everybody calm now? Good.'],
+  red: ['Oh, that’s IT…', 'One. More. Word.', 'I SWEAR…'],
   hot: ['I am THIS close.', 'I swear, I will turn this car around…', 'Do NOT test me.'],
   fast: ['FINE. Faster. Happy?', 'Okay, okay, I’m going!'],
   calm: ['Ahh. Peace and quiet.', 'Nice and slow. Safety first.', 'Lovely evening for a drive.'],
@@ -242,13 +253,14 @@ const addRage = (s: GameState, amount: number, cmd: Cmd | null): void => {
   const before = s.rage;
   s.rage = Math.max(0, Math.min(100, s.rage + amount));
   if (cmd !== null && amount > 0) s.rageBy[cmd] += s.rage - before;
-  if (s.rage > TUNING.sweetHi) startUturn(s);
+  if (before <= TUNING.sweetHi && s.rage > TUNING.sweetHi) dad(s, pick(s, LINES.red), 'angry');
   else if (before <= 70 && s.rage > 70 && s.t - s.lastDadLine > 0.3) dad(s, pick(s, LINES.hot), 'angry');
 };
 
 const startUturn = (s: GameState): void => {
   s.uturnT = TUNING.uturnTime;
   s.uturns += 1;
+  s.fuseT = 0;
   s.rage = TUNING.uturnReset;
   s.credit = 0;
   hurtTree(s, TUNING.treeUturn);
@@ -277,7 +289,7 @@ export const say = (s: GameState, cmd: Cmd, source: Source, phrase?: string): bo
     s.events.push({ type: 'rejected', cmd });
     return false;
   }
-  s.repeats[cmd] = since > TUNING.repeatReset ? 0 : s.repeats[cmd] + 1;
+  s.repeats[cmd] = since > repeatResetFor(cmd) ? 0 : s.repeats[cmd] + 1;
   s.lastSaid[cmd] = s.t;
   const factor = 0.5 ** s.repeats[cmd];
   s.events.push({ type: 'kid', cmd, text: labelFor(cmd, phrase), source });
@@ -337,13 +349,22 @@ export const step = (s: GameState): void => {
   // Rage: decays unless Dad is busy U-turning or pondering Santa.
   if (s.uturnT > 0) {
     s.uturnT -= dt;
-    if (s.uturnT <= 0) dad(s, pick(s, LINES.afterUturn), 'grumpy');
+    if (s.uturnT <= 0) {
+      dad(s, pick(s, LINES.afterUturn), 'grumpy');
+      s.v = speedFor(s.rage); // pointing the right way again, foot down
+    }
   } else if (s.freezeT > 0) s.freezeT -= dt;
   else {
     const before = s.rage;
     s.rage = Math.max(0, s.rage - TUNING.rageDecay * dt);
     if (before >= 25 && s.rage < 25 && s.t - s.lastDadLine > 4) dad(s, pick(s, LINES.calm), 'calm');
   }
+
+  // The fuse: too long above the sweet zone and Dad snaps.
+  if (s.uturnT <= 0 && s.rage > TUNING.sweetHi) {
+    s.fuseT += dt * (1 + (s.rage - TUNING.sweetHi) / (100 - TUNING.sweetHi)); // burns twice as fast at 100
+    if (s.fuseT >= TUNING.fuse) startUturn(s);
+  } else s.fuseT = 0;
 
   if (s.rage > TUNING.treeDrainAbove && s.uturnT <= 0) hurtTree(s, TUNING.treeDrainRate * dt);
   if (s.bumpLeft > 0) {

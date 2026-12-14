@@ -1,14 +1,22 @@
-// Headless tuning: plays the pure game logic with a few bot strategies and prints win rates.
+// Headless tuning: plays the pure game logic with bot players and prints how each one fares.
 //   pnpm sim            (200 runs per strategy)
 //   pnpm sim 1000       (more runs)
-// Targets: vary ~30-45%, spam < 10%, do nothing ~0%.
+//   TUNE='{"rageDecay":4}' pnpm sim   (try other numbers without editing logic.ts)
+//
+// The "first-timer" bots play at human speed: a spoken line every 2-3 s (speaking plus recognition lag), a tap
+// every 1-2 s, picking lines at random (so they repeat themselves), noticing the red zone late and sometimes
+// missing a fork. Targets: first-timers spend most of the race in the green, an over-eager player does hit the
+// U-turn, first-timers win roughly 1 in 3, spamming one chip < 10%, doing nothing ~0%.
 
 import type { Cmd } from '../src/commands.ts';
-import { createGame, openFork, rand, say, step, TUNING } from '../src/logic.ts';
+import { createGame, openFork, rand, repeatResetFor, say, step, TUNING } from '../src/logic.ts';
 import type { GameState } from '../src/logic.ts';
+
+if (process.env.TUNE) Object.assign(TUNING, JSON.parse(process.env.TUNE));
 
 type Bot = (s: GameState, mind: Mind) => void;
 interface Mind {
+  redReact: number;
   rng: number;
   next: number;
   forkSeen: number;
@@ -17,6 +25,23 @@ interface Mind {
 
 const WHINES: Cmd[] = ['thereyet', 'pee', 'bored', 'beating'];
 const ready = (s: GameState, c: Cmd): boolean => s.t - s.lastSaid[c] >= TUNING.cooldown;
+const other = (side: 'left' | 'right'): 'left' | 'right' => (side === 'left' ? 'right' : 'left');
+
+/** Fork calls: notice the sign after `react` seconds (or miss it), then pick a side. */
+const forks = (s: GameState, m: Mind, react: [number, number], miss: number, shortcutWhen: (s: GameState, r: number) => boolean): boolean => {
+  const f = openFork(s);
+  if (f === null || f.call !== null) return false;
+  if (m.forkSeen !== f.pos) {
+    m.forkSeen = f.pos;
+    m.forkReact = rand(m) < miss ? Infinity : s.t + react[0] + rand(m) * (react[1] - react[0]);
+  }
+  if (s.t < m.forkReact) return false;
+  let side = shortcutWhen(s, rand(m)) ? f.shortcut : other(f.shortcut);
+  if (rand(m) < 0.08) side = other(side); // mixed up left and right
+  say(s, side, 'bot');
+  m.forkReact = Infinity;
+  return true;
+};
 
 const nothing: Bot = () => {};
 
@@ -26,97 +51,115 @@ const spam =
     if (ready(s, cmd)) say(s, cmd, 'bot');
   };
 
-/** A sensible first-timer: keeps Dad in the green, says sorry near the top, varies whines, calls most forks. */
-const vary: Bot = (s, m) => {
-  const f = openFork(s);
-  if (f !== null && f.call === null) {
-    if (m.forkSeen !== f.pos) {
-      m.forkSeen = f.pos;
-      m.forkReact = s.t + 0.8 + rand(m) * 1.6; // read the sign, think, shout
-    }
-    if (s.t >= m.forkReact && rand(m) > 0.1 / 60) {
-      if (m.forkReact > 0 && rand(m) < 0.12) {
-        m.forkReact = Infinity; // missed it: distracted by a snowman
-      } else {
-        const wantShortcut = s.tree > 45 && rand(m) < 0.55;
-        let side = wantShortcut ? f.shortcut : f.shortcut === 'left' ? 'right' : 'left';
-        if (rand(m) < 0.1) side = side === 'left' ? 'right' : 'left'; // mixed up left and right
-        say(s, side, 'bot');
+/**
+ * A first-timer: one line every `gap` seconds, chosen at random from the four whines (so repeats happen), a
+ * "Sorry, Dad" only once they notice the needle is deep in the danger zone, forks called late or missed.
+ */
+const firstTimer =
+  (gap: [number, number], reactRed: [number, number], sorryChance: number): Bot =>
+  (s, m) => {
+    // Notices the flashing red meter after a moment (or doesn't) and shouts "Sorry, Dad".
+    if (s.rage > TUNING.sweetHi && s.uturnT <= 0) {
+      if (m.redReact === Infinity) m.redReact = rand(m) < sorryChance ? s.t + reactRed[0] + rand(m) * (reactRed[1] - reactRed[0]) : -1;
+      if (m.redReact > 0 && s.t >= m.redReact && ready(s, 'sorry')) {
+        say(s, 'sorry', 'bot');
+        m.redReact = -1;
         return;
       }
-    }
-  }
+    } else m.redReact = Infinity;
+    if (forks(s, m, [1.2, 2.6], 0.25, (st, r) => st.tree > 40 && r < 0.5)) return;
+    if (s.t < m.next) return;
+    m.next = s.t + gap[0] + rand(m) * (gap[1] - gap[0]);
+    if (s.uturnT > 0 || s.rage > TUNING.sweetHi) return;
+    say(s, WHINES[Math.floor(rand(m) * WHINES.length)] as Cmd, 'bot');
+  };
+
+/** Over-eager: whines as fast as they can, varied, and never apologises. Should meet the U-turn. */
+const eager: Bot = (s, m) => {
+  if (s.t < m.next || s.uturnT > 0) return;
+  m.next = s.t + 0.9 + rand(m) * 0.6;
+  const options = WHINES.filter((c) => ready(s, c));
+  options.sort((a, b) => s.lastSaid[a] - s.lastSaid[b]);
+  if (options[0] !== undefined) say(s, options[0], 'bot');
+};
+
+/** A player who has got the hang of it: varied lines at human pace, "Sorry, Dad" near the top, calls the forks. */
+const skilled: Bot = (s, m) => {
+  if (forks(s, m, [0.8, 1.8], 0.08, (st, r) => st.tree > 45 && r < 0.6)) return;
   if (s.t < m.next) return;
-  m.next = s.t + 0.45 + rand(m) * 0.9; // human reaction / thinking time
+  m.next = s.t + 1.2 + rand(m) * 0.8;
   if (s.uturnT > 0) return;
-  if (s.rage > 76 && ready(s, 'sorry')) {
+  if (s.rage > 80 && ready(s, 'sorry')) {
     say(s, 'sorry', 'bot');
     return;
   }
-  // Mostly stops whining near the top, but sometimes gets carried away.
-  if (s.rage > (rand(m) < 0.15 ? 72 : 60)) return;
-  if (rand(m) < 0.12) return; // got distracted
-  const fresh = (c: Cmd): boolean => s.t - s.lastSaid[c] > TUNING.repeatReset;
-  if (s.rage < 45 && fresh('beating')) {
-    say(s, 'beating', 'bot');
-    return;
-  }
-  // Prefer a whine whose chip has "recharged" (not "you said that already"); repeat one only when Dad is cooling off.
-  const options = WHINES.filter((c) => c !== 'beating' && fresh(c));
-  if (options.length > 0 && rand(m) < 0.8) {
-    say(s, options[Math.floor(rand(m) * options.length)] as Cmd, 'bot');
-    return;
-  }
-  if (s.rage < 42) {
-    const stale = WHINES.filter((c) => ready(s, c)).sort((a, b) => s.lastSaid[a] - s.lastSaid[b]);
-    if (stale[0] !== undefined) say(s, stale[0], 'bot');
-  }
+  if (s.rage > 66) return;
+  const fresh = WHINES.filter((c) => s.t - s.lastSaid[c] > repeatResetFor(c));
+  const pool = fresh.length > 0 ? fresh : WHINES.filter((c) => ready(s, c)).sort((a, b) => s.lastSaid[a] - s.lastSaid[b]).slice(0, 1);
+  const choice = pool[Math.floor(rand(m) * pool.length)];
+  if (choice !== undefined) say(s, choice, 'bot');
 };
 
 const play = (bot: Bot, seed: number) => {
   const s = createGame(seed);
-  const m: Mind = { rng: (seed * 7919 + 17) >>> 0, next: 0, forkSeen: -1, forkReact: 0 };
+  const m: Mind = { redReact: Infinity, rng: (seed * 7919 + 17) >>> 0, next: 0, forkSeen: -1, forkReact: 0 };
+  let green = 0;
+  let racing = 0;
+  let closest = Infinity;
   let guard = 0;
   while (!s.done && guard++ < 60 * 400) {
     bot(s, m);
     step(s);
     s.events.length = 0;
+    if (s.playerFinish === null && s.t > 5) {
+      racing++;
+      if (s.rage >= TUNING.sweetLo && s.uturnT <= 0) green++;
+      if (s.p > TUNING.trackLength * 0.5) closest = Math.min(closest, Math.abs(s.p - s.rivalP) / TUNING.rivalSpeed);
+    }
   }
   if (s.result === null) throw new Error('race never finished');
-  return { ...s.result, forks: s.forks };
+  return { ...s.result, green: green / Math.max(1, racing), closest };
 };
 
 const runs = Number(process.argv[2] ?? 200);
-if (process.argv[3] !== undefined) TUNING.rivalSpeed = Number(process.argv[3]);
 const strategies: [string, Bot][] = [
   ['do nothing', nothing],
   ['spam "Are we there yet?"', spam('thereyet')],
-  ['spam "I need to pee!"', spam('pee')],
   ['spam "They\'re beating us!"', spam('beating')],
-  ['mash every whine chip', (s) => WHINES.forEach((c) => ready(s, c) && say(s, c, 'bot'))],
-  ['vary the whines', vary],
+  ['first-timer, voice (2-3 s)', firstTimer([2, 3.2], [0.9, 1.8], 0.7)],
+  ['first-timer, chips (1-2 s)', firstTimer([1, 2], [0.5, 1.2], 0.75)],
+  ['over-eager, never sorry', eager],
+  ['got the hang of it', skilled],
+  ['patient "beating" + sorry', (s) => {
+    if (s.rage > 80 && ready(s, 'sorry')) say(s, 'sorry', 'bot');
+    else if (s.t - s.lastSaid.beating > repeatResetFor('beating')) say(s, 'beating', 'bot');
+  }],
 ];
 
-const pct = (n: number): string => `${((100 * n) / runs).toFixed(1)}%`.padStart(6);
-console.log(`${runs} runs per strategy, track ${TUNING.trackLength} m, cousins ${TUNING.rivalSpeed} m/s\n`);
+const pct = (n: number, of = runs): string => `${((100 * n) / of).toFixed(0)}%`.padStart(4);
+console.log(`${runs} runs each · track ${TUNING.trackLength} m · cousins ${TUNING.rivalSpeed} m/s · decay ${TUNING.rageDecay}/s`);
+console.log('green = share of the race spent in the green zone; close = within 1.5 s of the cousins in the second half\n');
+console.log(`${'strategy'.padEnd(30)}  win  green  U-turns  close  |gap|<3s  avg gap  tree lost`);
 for (const [name, bot] of strategies) {
   let wins = 0;
   let gap = 0;
-  let time = 0;
   let uturns = 0;
   let lost = 0;
-  let shortcuts = 0;
+  let green = 0;
+  let near = 0;
+  let close = 0;
   for (let i = 0; i < runs; i++) {
     const r = play(bot, 1000 + i);
     if (r.won) wins++;
     gap += r.gap;
-    time += r.playerTime;
     uturns += r.uturns;
+    green += r.green;
+    if (Math.abs(r.gap) < 3) near++;
+    if (r.closest < 1.5) close++;
     if (r.tree === 'lost') lost++;
-    shortcuts += r.forks.filter((f) => f.choice === 'shortcut').length;
   }
   console.log(
-    `${name.padEnd(28)} win ${pct(wins)}  avg gap ${(gap / runs).toFixed(1).padStart(6)} s  ` +
-      `time ${(time / runs).toFixed(1)} s  U-turns ${(uturns / runs).toFixed(2)}  shortcuts ${(shortcuts / runs).toFixed(1)}  tree lost ${pct(lost)}`,
+    `${name.padEnd(30)} ${pct(wins)}  ${pct(green)}   ${(uturns / runs).toFixed(2).padStart(5)}   ${pct(close)}    ${pct(near)}  ` +
+      `${(gap / runs).toFixed(1).padStart(7)}     ${pct(lost)}`,
   );
 }

@@ -134,7 +134,8 @@ const carX = (g: Geo, s: GameState, pos: number, rival: boolean): number => {
   const at = forkAt(s, pos);
   if (at === null) return c + lane;
   const side: Side = rival ? plainOf(at.f) : (at.f.side ?? plainOf(at.f));
-  return c + lane * (1 - at.shape) + sideSign(side) * at.shape * g.roadW;
+  // Keep to a lane even on a branch, so two cars on the same branch don't overlap.
+  return c + lane * (1 - at.shape * 0.25) + sideSign(side) * at.shape * g.roadW;
 };
 
 const screenY = (g: Geo, pos: number): number => g.playerY - (pos - g.cam) * g.ppu;
@@ -914,8 +915,31 @@ const drawMirror = (ctx: CanvasRenderingContext2D, lay: Layout, s: GameState, vi
   ctx.textAlign = 'left';
   label(ctx, mw < 230 ? 'RAGE' : 'DAD’S RAGE = SPEED', bx, by + bh + 5, '#cfe0ff');
   ctx.textAlign = 'right';
-  const zone = s.uturnT > 0 ? 'U-TURN!' : s.rage >= TUNING.sweetLo ? 'FAST' : 'SLOW';
+  const red = s.uturnT <= 0 && s.rage > TUNING.sweetHi;
+  const zone = s.uturnT > 0 ? 'U-TURN!' : red ? 'DANGER' : s.rage >= TUNING.sweetLo ? 'FAST' : 'SLOW';
   label(ctx, `${Math.round(s.v * 3.6)} km/h · ${zone}`, bx + mw, by + bh + 5, rageColor(s.rage));
+  if (red) {
+    // The fuse: a shrinking bar and a flashing hint, so there's time to say sorry.
+    const left = clamp(1 - s.fuseT / TUNING.fuse, 0, 1);
+    const flash = Math.sin(now * 18) > 0;
+    ctx.strokeStyle = flash ? '#ff3b30' : '#ffd23f';
+    ctx.lineWidth = 3;
+    roundRect(ctx, bx - 5, by - 5, mw + 10, bh + 10, 9);
+    ctx.stroke();
+    ctx.fillStyle = '#ffd23f';
+    ctx.fillRect(bx, by + bh + 2, mw * left, 3);
+    const fs = Math.round(clamp(mw / 14, 13, 20));
+    ctx.font = `900 ${fs}px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const msg = 'SAY “SORRY, DAD”!';
+    const tw = ctx.measureText(msg).width + 20;
+    ctx.fillStyle = flash ? '#ff3b30' : '#b8232f';
+    roundRect(ctx, W / 2 - tw / 2, y - fs * 0.55, tw, fs * 1.5, fs * 0.5);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(msg, W / 2, y + fs * 0.2 + 1);
+  }
   return by + bh + 26;
 };
 

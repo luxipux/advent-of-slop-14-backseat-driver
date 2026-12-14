@@ -18,11 +18,13 @@ Chrome or Edge.
 
 You never steer. You whine.
 
-- **Dad's rage is his speed.** Below 40 he dawdles; in the green zone (40–85) he gets faster the angrier he is;
-  past 85 he snaps, U-turns (about 3 s lost) and calms back down to 30. Rage drains on its own, so keep at it.
-- **Vary your whines.** Saying the same line again within 8 s works half as well each time ("You said that
-  already"), and each line has a 1.5 s cooldown. Chips marked **×½** haven't recharged yet.
-- **"Sorry, Dad" / "Love you, Dad"** cools him down by 20: your safety valve near the top.
+- **Dad's rage is his speed.** Below 40 he dawdles; in the green zone (40–85) he gets faster the angrier he is.
+  Rage drains on its own (3 points a second), so keep at it.
+- **Past 85 the meter flashes red** and Dad fumes: you have about 2 seconds (less the closer he is to 100) to say
+  **"Sorry, Dad"** (−20), or he snaps, U-turns (about 3 s lost) and calms back down to 30.
+- **Vary your whines.** Saying the same line again within 5 s works half as well each time ("You said that
+  already"); "They're beating us!" takes 8 s to wear off. Each line has a 1.5 s cooldown. Chips marked **×½**
+  haven't recharged yet.
 - **Forks** come every 10–12 s. When the sign shows up, shout **"Left!"** or **"Right!"** (the last call counts).
   The shortcut is 1.5 s faster but bumpy (−25% tree). Say nothing and Dad dithers ("Nobody told me…"): −2 s.
 - **The tree** wobbles with speed and turns, and loses stability on U-turns, shortcuts and when Dad's rage stays
@@ -46,18 +48,25 @@ address to see what the recogniser heard.
 ## Tuning
 
 The game logic is a pure, seedable fixed-timestep simulation (`src/logic.ts`), separate from the canvas. A headless
-script plays it with bots:
+script plays it with bots that play at human speed: a spoken line every 2–3 s (talking plus recognition lag), random
+choices that repeat themselves, a late "Sorry, Dad", missed forks.
 
 ```sh
-pnpm sim        # 200 runs per strategy; `pnpm sim 1000` for more
+pnpm sim                            # 200 runs per strategy; `pnpm sim 1000` for more
+TUNE='{"rageDecay":4}' pnpm sim     # try other numbers without editing the code
 ```
 
-| Strategy                                                  | Win rate |
-| --------------------------------------------------------- | -------- |
-| Vary the whines, "Sorry, Dad" near the top, call the forks | ~36%     |
-| Spam one chip (any of them)                               | 0%       |
-| Mash every whine chip                                     | 0%       |
-| Do nothing                                                | 0%       |
+| Strategy (500 runs each)                                | Win  | Time in green | U-turns |
+| ------------------------------------------------------- | ---- | ------------- | ------- |
+| First-timer by voice (a line every 2–3 s)               | 29%  | 80%           | 1.9     |
+| First-timer on chips (a tap every 1–2 s)                | 46%  | 83%           | 2.2     |
+| Got the hang of it (varied, sorry near the top)         | 100% | 98%           | 0.3     |
+| Over-eager, never says sorry                            | 0%   | 77%           | 4.9     |
+| "They're beating us!" every 8 s + "Sorry, Dad"           | 0%   | 95%           | 0       |
+| Spam one chip                                           | 0%   | 4–13%         | 0       |
+| Do nothing                                              | 0%   | 0%            | 0       |
+
+First-timers finish within 1.5 s of the cousins at some point in the second half of ~80–90% of races.
 
 `?preview=race` and `?preview=end` render fixed 1200×630 frames (add `&download` to save a PNG).
 

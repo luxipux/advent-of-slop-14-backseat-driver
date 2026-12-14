@@ -4,7 +4,7 @@
 import './style.css';
 import { COMMANDS, COMMAND_BY_CMD } from './commands.ts';
 import type { Cmd } from './commands.ts';
-import { createGame, openFork, say as logicSay, step, TUNING } from './logic.ts';
+import { createGame, openFork, repeatResetFor, say as logicSay, step, TUNING } from './logic.ts';
 import type { GameEvent, GameState, Result } from './logic.ts';
 import { playerHeading, renderEnding, renderGame, Visuals } from './render.ts';
 import type { Layout } from './render.ts';
@@ -40,9 +40,9 @@ app.innerHTML = `
       <ul>
         <li>\u{1F5E3}️ Shout <b>“Are we there yet?”</b>, <b>“I need to pee!”</b> and
           <b>“They’re beating us!”</b> into your mic — or tap the buttons, or press 1–8.</li>
-        <li>\u{1F440} Dad’s rage is his speed. Keep his eyes in the <b style="color:#4cff8a">green</b>; push him past it
-          and he WILL turn this car around.</li>
-        <li>\u{1F501} Vary your whines: “You said that already” works half as well. <b>“Sorry, Dad”</b> cools him down.</li>
+        <li>\u{1F440} Dad’s rage is his speed. Keep his eyes in the <b style="color:#4cff8a">green</b>. If the meter
+          flashes red, shout <b>“Sorry, Dad!”</b> fast — or he WILL turn this car around.</li>
+        <li>\u{1F501} Vary your whines: saying the same thing again (“You said that already”) works half as well.</li>
         <li>↔️ At forks shout <b>“Left!”</b> or <b>“Right!”</b>. The shortcut is faster but bumpy for the tree.</li>
         <li>\u{1F3E0} First family at Grandma’s gets the first present.</li>
       </ul>
@@ -240,7 +240,8 @@ const updateChips = (): void => {
     const cd = running ? Math.max(0, 1 - since / TUNING.cooldown) : 0;
     chip.cd.style.setProperty('--cd', cd.toFixed(3));
     const whine = cmd !== 'left' && cmd !== 'right' && cmd !== 'santa';
-    chip.stale.hidden = !(running && whine && since <= TUNING.repeatReset);
+    chip.stale.hidden = !(running && whine && since <= repeatResetFor(cmd));
+    if (cmd === 'sorry') chip.el.classList.toggle('urgent', running && state.uturnT <= 0 && state.rage > TUNING.sweetHi);
     if (cmd === 'left' || cmd === 'right') {
       chip.el.classList.toggle('open', fork !== null);
       chip.el.classList.toggle('chosen', fork !== null && fork.call === cmd);
